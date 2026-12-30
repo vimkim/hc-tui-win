@@ -86,7 +86,7 @@ pub(super) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// `export NAME='value' ...; ` for a `machine.exec` line, which has no
+/// `export NAME='value' ...; ` for a POSIX `machine.exec` line, which has no
 /// environment parameter. Empty when there is nothing to export.
 pub(super) fn export_prefix(env: &BTreeMap<String, String>) -> String {
     if env.is_empty() {
@@ -98,6 +98,24 @@ pub(super) fn export_prefix(env: &BTreeMap<String, String>) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     format!("export {assignments}; ")
+}
+
+/// `set "NAME=VALUE" && ` prefix for Windows `cmd.exe` `machine.exec` lines.
+/// Strips double quotes and control characters so values cannot break out of
+/// `cmd.exe` quoting. Empty when there is nothing to set.
+pub(super) fn cmd_set_prefix(env: &BTreeMap<String, String>) -> String {
+    if env.is_empty() {
+        return String::new();
+    }
+    env.iter()
+        .map(|(name, value)| {
+            let safe: String = value
+                .chars()
+                .filter(|c| *c != '"' && !c.is_control())
+                .collect();
+            format!("set \"{name}={safe}\" && ")
+        })
+        .collect()
 }
 
 impl App {

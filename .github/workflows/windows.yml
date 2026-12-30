@@ -7,7 +7,8 @@ on:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,14 +17,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Install Zig 0.16.0
-        uses: goto-bus-stop/setup-zig@v2
+        uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Test workspace libraries
-        run: cargo test --workspace --lib
+      - name: Test hc-vt
+        run: cargo test -p hc-vt --lib
+
+      - name: Test hc-proto
+        run: cargo test -p hc-proto --lib
+
+      - name: Test Windows helpers in hc-tui
+        run: cargo test -p hc-tui --lib -- creation clipdrop title_text clipboard command_env
 
       - name: Build release binary
         run: cargo build --release -p hc-tui

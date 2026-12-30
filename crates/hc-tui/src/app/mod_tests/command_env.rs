@@ -5,7 +5,7 @@
 use super::floats::{core_id, run_reply, settle};
 use super::m4s2::{operations, pending};
 use super::*;
-use crate::app::creation::{export_prefix, focused_env};
+use crate::app::creation::{cmd_set_prefix, export_prefix, focused_env};
 use crate::config::{CustomCommandAction, CustomCommandKeybind};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -68,6 +68,19 @@ fn the_export_prefix_quotes_values() {
     assert_eq!(
         export_prefix(&env),
         "export HC_FOCUSED_SPACE='it'\\''s mine'; "
+    );
+}
+
+#[test]
+fn the_cmd_set_prefix_sanitizes_quotes_and_controls() {
+    assert_eq!(cmd_set_prefix(&BTreeMap::new()), "");
+    let env = labels(&[
+        ("HC_FOCUSED_TERMINAL", "t7"),
+        ("HC_FOCUSED_SPACE", "my \"space\"\nline"),
+    ]);
+    assert_eq!(
+        cmd_set_prefix(&env),
+        "set \"HC_FOCUSED_SPACE=my spaceline\" && set \"HC_FOCUSED_TERMINAL=t7\" && "
     );
 }
 
@@ -207,9 +220,18 @@ async fn machine_local_runs_here_but_keeps_the_focused_variables() {
     .await;
     assert!(params["on"].is_null(), "{params}");
     let line = params["line"].as_str().unwrap();
-    assert!(line.contains("HC_FOCUSED_TERMINAL='t3'"), "{line}");
-    assert!(line.contains("HC_FOCUSED_MACHINE='host-a'"), "{line}");
-    assert!(line.ends_with("; echo $HC_FOCUSED_TERMINAL"), "{line}");
+    #[cfg(windows)]
+    {
+        assert!(line.contains("set \"HC_FOCUSED_TERMINAL=t3\""), "{line}");
+        assert!(line.contains("set \"HC_FOCUSED_MACHINE=host-a\""), "{line}");
+        assert!(line.ends_with("&& echo $HC_FOCUSED_TERMINAL"), "{line}");
+    }
+    #[cfg(not(windows))]
+    {
+        assert!(line.contains("HC_FOCUSED_TERMINAL='t3'"), "{line}");
+        assert!(line.contains("HC_FOCUSED_MACHINE='host-a'"), "{line}");
+        assert!(line.ends_with("; echo $HC_FOCUSED_TERMINAL"), "{line}");
+    }
 }
 
 #[tokio::test]

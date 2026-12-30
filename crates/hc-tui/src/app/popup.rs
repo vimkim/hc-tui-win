@@ -150,11 +150,17 @@ impl App {
                         .as_deref()
                         .and_then(|s| s.split_once('/').map(|(m, _)| m.to_owned()))
                 };
-                // Only a command that names the variables gets the `export`
-                // prefix, so any other line goes out unchanged (the target
-                // machine may not run a POSIX shell).
+                // Only a command that names the variables gets the env prefix,
+                // so any other line goes out unchanged. On a local Windows core
+                // `machine.exec` runs through `cmd.exe /d /s /c`, which needs
+                // `set "NAME=VALUE" && ` instead of POSIX `export`.
                 let prefix = if command.command.contains("HC_FOCUSED_") {
-                    super::creation::export_prefix(&self.focused_command_env())
+                    let env = self.focused_command_env();
+                    if cfg!(windows) && machine.is_none() && self.remote_core_target.is_none() {
+                        super::creation::cmd_set_prefix(&env)
+                    } else {
+                        super::creation::export_prefix(&env)
+                    }
                 } else {
                     String::new()
                 };

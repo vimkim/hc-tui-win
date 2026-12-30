@@ -85,6 +85,9 @@ impl ClipboardEnv {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod windows;
+
 /// The image on the local clipboard, if one is offered in a supported
 /// format. A missing tool, an empty clipboard, an invalid payload and a
 /// timed-out owner all read as `None`; a payload over the bound with a
@@ -98,7 +101,11 @@ pub(crate) fn read_clipboard_image() -> ClipboardRead {
     {
         read_macos_clipboard_image(&ClipboardEnv::current(), READER_TIMEOUT)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::read()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         ClipboardRead::Unavailable("This platform has no clipboard image reader")
     }

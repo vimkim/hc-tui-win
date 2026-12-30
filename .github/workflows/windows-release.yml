@@ -1,0 +1,58 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Zig 0.16.0
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release -p hc-tui
+
+      - name: Package zip and checksum
+        shell: pwsh
+        run: |
+          $stage = "dist-win"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath "target\release\hc-tui.exe" -Destination "$stage\hc-tui.exe"
+          Copy-Item -LiteralPath "LICENSE" -Destination "$stage\LICENSE"
+          Copy-Item -LiteralPath "NOTICE" -Destination "$stage\NOTICE"
+          $zip = "hc-tui-x86_64-pc-windows-msvc.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
+          "$hash  $zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hc-tui-x86_64-pc-windows-msvc
+          path: |
+            hc-tui-x86_64-pc-windows-msvc.zip
+            hc-tui-x86_64-pc-windows-msvc.zip.sha256
+
+      - name: Publish GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" hc-tui-x86_64-pc-windows-msvc.zip hc-tui-x86_64-pc-windows-msvc.zip.sha256 --clobber
