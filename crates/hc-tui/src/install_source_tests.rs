@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::test_support::TestDir;
+#[cfg(unix)]
 use crate::update_install::canonical_exe;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -96,6 +97,7 @@ fn mise_install_names_map_to_their_backend_tool() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn homebrew_is_found_through_a_symlinked_bin() {
     let root = base("brew");

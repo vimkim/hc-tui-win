@@ -1,24 +1,43 @@
 // Derived in part from herdr src/raw_input.rs (Apache-2.0).
 //! One input owner with lossless backpressure and cancellable waits.
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
+
+#[cfg(unix)]
 mod control;
+#[cfg(unix)]
 mod worker;
 
+#[cfg(unix)]
 use std::fs::File;
+#[cfg(unix)]
 use std::io;
+#[cfg(unix)]
 use std::os::fd::{AsFd, AsRawFd};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::thread::JoinHandle;
 
+#[cfg(unix)]
 use signal_hook::iterator::Signals;
+#[cfg(unix)]
 use tokio::sync::mpsc;
 
+#[cfg(unix)]
 use crate::app::UiEvent;
+#[cfg(unix)]
 use crate::host::HostReply;
+#[cfg(unix)]
 use control::Control;
 
 /// Drop also stops and joins both workers, even with a full consumer.
+#[cfg(unix)]
 pub struct Reader {
     pub ui: mpsc::Receiver<UiEvent>,
     pub replies: mpsc::Receiver<HostReply>,
@@ -28,14 +47,17 @@ pub struct Reader {
 }
 
 /// Output controls arm the single reader's reply windows and mouse timing.
+#[cfg(unix)]
 #[derive(Clone)]
 pub(crate) struct HostControl(Arc<Control>);
+#[cfg(unix)]
 impl HostControl {
     pub(crate) fn written(&self, bytes: &[u8]) {
         self.0.written(bytes);
     }
 }
 
+#[cfg(unix)]
 impl Reader {
     pub(crate) fn host_control(&self) -> HostControl {
         HostControl(Arc::clone(&self.control))
@@ -61,12 +83,14 @@ impl Reader {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Reader {
     fn drop(&mut self) {
         self.stop();
     }
 }
 
+#[cfg(unix)]
 pub fn spawn_reader(
     capacity: usize,
     mouse_capture: bool,
@@ -85,6 +109,7 @@ pub fn spawn_reader(
     )
 }
 
+#[cfg(unix)]
 fn spawn_from(
     input: File,
     capacity: usize,
@@ -165,19 +190,20 @@ fn spawn_from(
 /// The `TIOC*WINSZ` ioctl requests: `libc` names them on Linux and the
 /// BSDs but not on Apple targets, where the values are the fixed Darwin
 /// ABI (`sys/ttycom.h`).
-#[cfg(target_os = "macos")]
+#[cfg(all(unix, target_os = "macos"))]
 mod winsz {
     pub const TIOCGWINSZ: libc::c_ulong = 0x4008_7468;
     #[cfg(test)]
     pub const TIOCSWINSZ: libc::c_ulong = 0x8008_7467;
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod winsz {
     pub use libc::TIOCGWINSZ;
     #[cfg(test)]
     pub use libc::TIOCSWINSZ;
 }
 
+#[cfg(unix)]
 fn terminal_size(fd: std::os::fd::RawFd) -> Option<(u16, u16)> {
     let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
     // SAFETY: this descriptor stays owned by Arc<File>, and TIOCGWINSZ
@@ -190,5 +216,5 @@ fn terminal_size(fd: std::os::fd::RawFd) -> Option<(u16, u16)> {
     (size.ws_col > 0 && size.ws_row > 0).then_some((size.ws_col, size.ws_row))
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 mod tests;

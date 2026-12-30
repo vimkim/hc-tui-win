@@ -43,9 +43,18 @@ fn strip_matching_path_quotes(text: &str) -> &str {
 
 fn unescape_drop_path(text: &str) -> String {
     let mut unescaped = String::with_capacity(text.len());
-    let mut chars = text.chars();
+    let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '\\' {
+            #[cfg(windows)]
+            {
+                if matches!(chars.peek(), Some(' ')) {
+                    unescaped.push(chars.next().unwrap());
+                } else {
+                    unescaped.push(ch);
+                }
+            }
+            #[cfg(not(windows))]
             match chars.next() {
                 Some(escaped) => unescaped.push(escaped),
                 None => unescaped.push(ch),

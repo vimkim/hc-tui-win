@@ -64,6 +64,7 @@ impl App {
     }
 }
 
+#[cfg(unix)]
 fn local_datetime() -> Option<time::PrimitiveDateTime> {
     // time_t is i64 on every target hc-tui builds for; the libc alias
     // itself is deprecated on musl (its width changed in musl 1.2).
@@ -89,6 +90,30 @@ fn local_datetime() -> Option<time::PrimitiveDateTime> {
     )
     .ok()?;
     Some(time::PrimitiveDateTime::new(date, time))
+}
+
+#[cfg(windows)]
+fn local_datetime() -> Option<time::PrimitiveDateTime> {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut st) };
+    let month = time::Month::try_from(u8::try_from(st.wMonth).ok()?).ok()?;
+    let date =
+        time::Date::from_calendar_date(i32::from(st.wYear), month, u8::try_from(st.wDay).ok()?)
+            .ok()?;
+    let time = time::Time::from_hms(
+        u8::try_from(st.wHour).ok()?,
+        u8::try_from(st.wMinute).ok()?,
+        u8::try_from(st.wSecond).ok()?,
+    )
+    .ok()?;
+    Some(time::PrimitiveDateTime::new(date, time))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn local_datetime() -> Option<time::PrimitiveDateTime> {
+    None
 }
 
 fn sanitize_status_text(value: &str) -> Option<String> {

@@ -21,6 +21,7 @@ use crate::endpoint::{Docker, Endpoint, Remote, SshDocker};
 use child::PipeChild;
 use std::ffi::OsStr;
 use std::io;
+#[cfg(unix)]
 use std::path::Path;
 use std::pin::Pin;
 use std::process::ExitStatus;
@@ -43,6 +44,7 @@ pub struct Connection {
 }
 
 enum Backend {
+    #[cfg(unix)]
     Local,
     Child(Box<PipeChild>, &'static str),
 }
@@ -50,6 +52,7 @@ enum Backend {
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let backend = match self.backend {
+            #[cfg(unix)]
             Backend::Local => "local",
             Backend::Child(_, label) => label,
         };
@@ -62,6 +65,8 @@ impl std::fmt::Debug for Connection {
 /// Which pipe-child transport exited; owns the wording of the exit message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitKind {
+    /// A local `hc connect` child (used off Unix).
+    LocalHc,
     /// An `ssh` child.
     Ssh,
     /// A `docker exec` child.
@@ -73,6 +78,7 @@ pub enum ExitKind {
 impl std::fmt::Display for ExitKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            ExitKind::LocalHc => "hc connect for",
             ExitKind::Ssh => "ssh to",
             ExitKind::DockerExec => "docker exec on",
             ExitKind::SshDocker => "ssh+docker on",
@@ -167,7 +173,12 @@ pub async fn connect(
     program_override: Option<&OsStr>,
 ) -> Result<Connection, Error> {
     match endpoint {
+        #[cfg(unix)]
         Endpoint::Local(local) => unix(&local.socket).await,
+        #[cfg(not(unix))]
+        Endpoint::Local(local) => {
+            local_hc(local, program_override.unwrap_or(OsStr::new("hc"))).await
+        }
         Endpoint::Remote(remote) => {
             ssh(remote, program_override.unwrap_or(OsStr::new("ssh"))).await
         }
@@ -178,6 +189,23 @@ pub async fn connect(
             ssh_docker(sd, program_override.unwrap_or(OsStr::new("ssh"))).await
         }
     }
+}
+
+/// Connects to a local core over `hc connect --session <name>` on platforms
+/// without Unix domain sockets (Windows). Reuses the same owned stdio-pipe
+/// lifecycle as remote transports so local and federated machines work
+/// identically without named-pipe security/elevation complexity.
+#[cfg(not(unix))]
+async fn local_hc(local: &crate::endpoint::Local, program: &OsStr) -> Result<Connection, Error> {
+    let mut cmd = Command::new(program);
+    cmd.args(["connect", "--session", &local.session]);
+    let (read, write, pipe) =
+        PipeChild::spawn(cmd, program, ExitKind::LocalHc, local.session.clone())?;
+    Ok(Connection {
+        read,
+        write,
+        backend: Backend::Child(Box::new(pipe), "local"),
+    })
 }
 
 /// Connects a Unix socket at `path` (local endpoint only).
@@ -286,6 +314,7 @@ impl Connection {
             backend,
         } = self;
         let guard = match backend {
+            #[cfg(unix)]
             Backend::Local => Guard { child: None },
             Backend::Child(child, _) => Guard {
                 child: Some(*child),
@@ -316,6 +345,7 @@ impl Connection {
         let Connection { write, backend, .. } = self;
         drop(write);
         match backend {
+            #[cfg(unix)]
             Backend::Local => Ok(Closed::default()),
             Backend::Child(child, _) => child.finish().await,
         }

@@ -54,8 +54,79 @@ pub struct TermGuard {
     /// Optional asynchronous host writer owned by `TermGuard` so drop order is
     /// always: release app images -> submit terminal restore sequences ->
     /// bounded drain -> `disable_raw_mode()` -> join writer thread.
-    #[cfg(unix)]
     host_out: Option<crate::host_out::HostOut>,
+    /// Saved Windows console modes and UTF-8 codepages restored on drop.
+    #[cfg(windows)]
+    win_console: Option<WinConsoleState>,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct WinConsoleState {
+    input_mode: u32,
+    output_mode: u32,
+    cp_out: u32,
+    cp_in: u32,
+}
+
+#[cfg(windows)]
+fn enter_win_console() -> Option<WinConsoleState> {
+    use windows_sys::Win32::System::Console::{
+        DISABLE_NEWLINE_AUTO_RETURN, ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS, ENABLE_LINE_INPUT,
+        ENABLE_MOUSE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_QUICK_EDIT_MODE,
+        ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT,
+        GetConsoleCP, GetConsoleMode, GetConsoleOutputCP, GetStdHandle, STD_INPUT_HANDLE,
+        STD_OUTPUT_HANDLE, SetConsoleCP, SetConsoleMode, SetConsoleOutputCP,
+    };
+    // Derived in part from herdr-core platform/windows.rs (Apache-2.0).
+    unsafe {
+        let stdin = GetStdHandle(STD_INPUT_HANDLE);
+        let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
+        let (mut input_mode, mut output_mode) = (0u32, 0u32);
+        if GetConsoleMode(stdin, &mut input_mode) == 0
+            || GetConsoleMode(stdout, &mut output_mode) == 0
+        {
+            return None;
+        }
+        let cp_out = GetConsoleOutputCP();
+        let cp_in = GetConsoleCP();
+        let raw_in = (input_mode
+            & !(ENABLE_LINE_INPUT
+                | ENABLE_ECHO_INPUT
+                | ENABLE_PROCESSED_INPUT
+                | ENABLE_MOUSE_INPUT
+                | ENABLE_QUICK_EDIT_MODE))
+            | ENABLE_VIRTUAL_TERMINAL_INPUT
+            | ENABLE_WINDOW_INPUT
+            | ENABLE_EXTENDED_FLAGS;
+        SetConsoleMode(stdin, raw_in);
+        SetConsoleMode(
+            stdout,
+            output_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN,
+        );
+        SetConsoleOutputCP(65001);
+        SetConsoleCP(65001);
+        Some(WinConsoleState {
+            input_mode,
+            output_mode,
+            cp_out,
+            cp_in,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn restore_win_console(state: WinConsoleState) {
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCP, SetConsoleMode,
+        SetConsoleOutputCP,
+    };
+    unsafe {
+        SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), state.input_mode);
+        SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), state.output_mode);
+        SetConsoleOutputCP(state.cp_out);
+        SetConsoleCP(state.cp_in);
+    }
 }
 
 impl TermGuard {
@@ -70,8 +141,14 @@ impl TermGuard {
         let mut out = io::stdout();
         let mut keyboard = false;
         let erase = host_erase_byte();
+        #[cfg(windows)]
+        let mut win_console = None;
         let result = (|| {
             enable_raw_mode()?;
+            #[cfg(windows)]
+            {
+                win_console = enter_win_console();
+            }
             execute!(out, EnterAlternateScreen)?;
             crate::terminal_modes::clear_host_mouse_reporting(&mut out)?;
             if mouse_capture {
@@ -94,12 +171,17 @@ impl TermGuard {
                 erase,
                 scheme_reports: true,
                 modify_other_keys: mok,
-                #[cfg(unix)]
                 host_out: None,
+                #[cfg(windows)]
+                win_console,
             }),
             Err(e) => {
                 // Restore cooked mode first so a blocked stdout can never
                 // leave the terminal stuck in raw mode on startup failure.
+                #[cfg(windows)]
+                if let Some(state) = win_console {
+                    restore_win_console(state);
+                }
                 let _ = disable_raw_mode();
                 let _ = out.write_all(SCHEME_REPORT_OFF.as_bytes());
                 let _ = out.write_all(MODIFY_OTHER_KEYS_OFF.as_bytes());
@@ -138,7 +220,6 @@ impl TermGuard {
     /// Transfers ownership of `HostOut` to `TermGuard` so terminal restore
     /// sequences always submit before `HostOut` finishes and `disable_raw_mode`
     /// runs unconditionally even on panic or early error returns.
-    #[cfg(unix)]
     pub fn attach_host_out(&mut self, host_out: crate::host_out::HostOut) {
         self.host_out = Some(host_out);
     }
@@ -208,19 +289,26 @@ fn host_modify_other_keys_mode() -> Option<&'static str> {
 impl Drop for TermGuard {
     fn drop(&mut self) {
         let restore = self.restore_sequences();
-        #[cfg(unix)]
         if let Some(host_out) = self.host_out.take() {
             let handle = host_out.handle();
             let _ = handle.submit_teardown(&restore);
             handle.finish(crate::host_out::DEFAULT_SHUTDOWN_BUDGET);
-            // Raw termios restoration is independent of stdout progress so a
-            // permanently stalled PTY still leaves the terminal cooked.
+            // Raw mode restoration is independent of stdout progress so a
+            // permanently stalled terminal still leaves the host cooked.
+            #[cfg(windows)]
+            if let Some(state) = self.win_console.take() {
+                restore_win_console(state);
+            }
             let _ = disable_raw_mode();
             drop(host_out);
             return;
         }
         // Restore cooked mode before best-effort direct stdout writes so a
-        // stalled PTY never leaves the host terminal stuck in raw mode.
+        // stalled terminal never leaves the host terminal stuck in raw mode.
+        #[cfg(windows)]
+        if let Some(state) = self.win_console.take() {
+            restore_win_console(state);
+        }
         let _ = disable_raw_mode();
         let _ = self.out.write_all(&restore);
         let _ = self.out.flush();

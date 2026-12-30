@@ -3,6 +3,10 @@ const CLAUDE_ACTIVITY_GLYPHS: &str = "·✢✳✶✻✽◐◓◑◒";
 
 pub(crate) fn stripped_terminal_title(title: &str) -> Option<String> {
     let title = title.trim();
+    #[cfg(windows)]
+    let title = title
+        .strip_prefix("Administrator:")
+        .map_or(title, str::trim_start);
     if title.is_empty() {
         return None;
     }

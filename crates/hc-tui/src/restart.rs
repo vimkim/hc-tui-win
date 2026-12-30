@@ -4,14 +4,26 @@
 
 use std::ffi::OsString;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
 /// Replaces this process with `program`; returns only when `exec` fails.
+/// On Windows, spawns `program` inheriting stdio and exits with its status.
 pub fn exec_installed(program: &Path, argv: impl IntoIterator<Item = OsString>) -> io::Error {
     restart_with(program, argv, |program, argv| {
-        Command::new(program).args(argv).exec()
+        #[cfg(unix)]
+        {
+            Command::new(program).args(argv).exec()
+        }
+        #[cfg(not(unix))]
+        {
+            match Command::new(program).args(argv).status() {
+                Ok(status) => std::process::exit(status.code().unwrap_or(0)),
+                Err(err) => err,
+            }
+        }
     })
 }
 

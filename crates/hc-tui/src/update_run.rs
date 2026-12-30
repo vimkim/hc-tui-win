@@ -3,12 +3,17 @@
 //! check (spec 5.3). Everything runs as a local `sh -c` on this machine —
 //! never through the core and never on a remote endpoint.
 
+#[cfg(unix)]
 use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+#[cfg(unix)]
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use tokio::sync::mpsc;
 
@@ -21,6 +26,7 @@ pub(crate) const INSTALL_URL: &str = "https://followcat.github.io/hc-tui/install
 pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Poll cadence of the installer process supervisor while waiting for natural
 /// exit; cancellation wakes it immediately via condvar.
+#[cfg(unix)]
 const SUPERVISOR_POLL: Duration = Duration::from_millis(20);
 
 /// One installer run, fully resolved before anything is spawned.
@@ -61,6 +67,7 @@ pub(crate) fn plan(dir: &Path, latest: &str) -> Plan {
     }
 }
 
+#[cfg(unix)]
 struct GateState {
     /// `Some(pgid)` strictly while the group-leader child has NOT yet been
     /// reaped. Cleared to `None` inside the exact same mutex acquisition as
@@ -71,11 +78,13 @@ struct GateState {
     killed: bool,
 }
 
+#[cfg(unix)]
 struct GroupSupervisor {
     gate: Mutex<GateState>,
     wake: Condvar,
 }
 
+#[cfg(unix)]
 /// Owned handle to a supervised installer process group. All signalling and
 /// `SIGKILL` escalation serialize against child reaping inside the supervisor.
 #[derive(Clone)]
@@ -83,6 +92,7 @@ pub(crate) struct GroupHandle {
     supervisor: Arc<GroupSupervisor>,
 }
 
+#[cfg(unix)]
 impl GroupHandle {
     /// Current live (unreaped) process-group id, if still running.
     #[cfg(test)]
@@ -126,6 +136,7 @@ impl GroupHandle {
     }
 }
 
+#[cfg(unix)]
 /// Starts `sh -c script` in its own process group under a dedicated process
 /// supervisor that owns child reaping, output pipe draining, and cancellation
 /// `SIGKILL` escalation.
@@ -183,6 +194,7 @@ pub(crate) fn spawn_group(
     Ok(GroupHandle { supervisor })
 }
 
+#[cfg(unix)]
 fn supervise_child(
     mut child: std::process::Child,
     stdout: Option<std::process::ChildStdout>,
@@ -275,6 +287,7 @@ fn supervise_child(
     let _ = events.blocking_send(UpdateEvent::Exited { generation, code });
 }
 
+#[cfg(unix)]
 /// Each line of one pipe becomes an `Output` event until it closes.
 fn stream_lines_blocking<R: std::io::Read>(
     pipe: R,
@@ -293,6 +306,7 @@ fn stream_lines_blocking<R: std::io::Read>(
     }
 }
 
+#[cfg(unix)]
 /// Sends `signal` to every process in group `pgid`. A group that is
 /// already gone is not an error.
 pub(crate) fn signal_group(pgid: i32, signal: i32) {
@@ -306,9 +320,32 @@ pub(crate) fn signal_group(pgid: i32, signal: i32) {
     }
 }
 
+#[cfg(unix)]
 /// Whether group `pgid` still has a live member.
 pub(crate) fn group_alive(pgid: i32) -> bool {
     pgid > 0 && unsafe { libc::kill(-pgid, 0) == 0 }
+}
+
+#[cfg(not(unix))]
+#[derive(Clone)]
+pub(crate) struct GroupHandle;
+
+#[cfg(not(unix))]
+impl GroupHandle {
+    pub(crate) fn cancel(&self, _grace: Duration) {}
+    pub(crate) fn cancel_sync(&self) {}
+}
+
+#[cfg(not(unix))]
+pub(crate) fn spawn_group(
+    _script: &str,
+    _events: mpsc::Sender<UpdateEvent>,
+    _generation: u64,
+) -> std::io::Result<GroupHandle> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "in-client sh installer is not supported on Windows",
+    ))
 }
 
 /// Runs `<bin> --version` with a three-second bound and returns its
@@ -333,6 +370,6 @@ pub(crate) async fn probe_version(bin: PathBuf) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 #[path = "update_run_tests.rs"]
 mod tests;

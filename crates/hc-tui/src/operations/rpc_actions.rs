@@ -433,12 +433,30 @@ async fn put_abort(client: &Client, transfer: &str, reason: &str) -> String {
 /// `/dev/urandom` when it opens; the clock and process id otherwise, so
 /// two transfers never share a handle even then.
 fn transfer_handle() -> String {
-    use std::io::Read;
     let mut bytes = [0u8; 16];
-    if std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .is_err()
-    {
+    #[cfg(unix)]
+    let filled = {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut bytes))
+            .is_ok()
+    };
+    #[cfg(not(unix))]
+    let filled = {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut h1 = RandomState::new().build_hasher();
+        h1.write_u64(seq);
+        let mut h2 = RandomState::new().build_hasher();
+        h2.write_u64(seq.wrapping_add(1));
+        bytes[..8].copy_from_slice(&h1.finish().to_le_bytes());
+        bytes[8..].copy_from_slice(&h2.finish().to_le_bytes());
+        true
+    };
+    if !filled {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())

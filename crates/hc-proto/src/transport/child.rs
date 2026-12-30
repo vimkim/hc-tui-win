@@ -108,6 +108,12 @@ impl PipeChild {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            // CREATE_NO_WINDOW: never flash a console window or steal focus
+            // when spawning `hc connect`, `ssh`, or `docker`.
+            cmd.creation_flags(0x0800_0000);
+        }
         let display = program.to_string_lossy().into_owned();
         let mut child = cmd.spawn().map_err(|source| Error::Spawn {
             program: display,

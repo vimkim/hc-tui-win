@@ -4,11 +4,31 @@ use crate::operations::{Action, Change, Creation, Member, Promotion};
 use std::collections::BTreeMap;
 
 fn opaque_id() -> Result<String, String> {
-    use std::io::Read;
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let bytes = {
+        use std::io::Read;
+        let mut bytes = [0u8; 16];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut bytes))
+            .map_err(|e| e.to_string())?;
+        bytes
+    };
+    #[cfg(not(unix))]
+    let bytes = {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut h1 = RandomState::new().build_hasher();
+        h1.write_u64(seq);
+        let mut h2 = RandomState::new().build_hasher();
+        h2.write_u64(seq.wrapping_add(1));
+        let mut bytes = [0u8; 16];
+        bytes[..8].copy_from_slice(&h1.finish().to_le_bytes());
+        bytes[8..].copy_from_slice(&h2.finish().to_le_bytes());
+        bytes
+    };
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 pub(super) fn raw_id(id: &str, kind: &str) -> Option<String> {

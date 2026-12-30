@@ -40,6 +40,11 @@ impl HostGeometry {
         )
     }
 
+    #[cfg(not(unix))]
+    pub(crate) fn current() -> Option<Self> {
+        None
+    }
+
     pub(crate) fn cell(self, x: u32, y: u32) -> Option<(u16, u16)> {
         let x = x.checked_sub(1)?;
         let y = y.checked_sub(1)?;

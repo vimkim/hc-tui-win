@@ -1,6 +1,7 @@
 //! `cli` unit tests — kept in a sibling file so `cli.rs` stays under
 //! the source length limit.
 use super::*;
+#[cfg(unix)]
 use crate::test_support::TestDir;
 use hc_proto::endpoint::{Local, Remote};
 use std::path::PathBuf;

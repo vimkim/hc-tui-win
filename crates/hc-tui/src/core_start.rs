@@ -10,6 +10,7 @@ use std::io;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(unix, test))]
 use std::time::Duration;
 
 use hc_proto::endpoint::{Endpoint, Env, Local};
@@ -313,6 +314,7 @@ mod tests {
     }
 
     /// A listening socket answers: the probe sees it and nothing runs.
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_answering_socket_starts_nothing() {
         let scratch = Scratch::new();
@@ -324,6 +326,7 @@ mod tests {
     /// Missing and refused sockets are both dead ends a fresh core
     /// fixes: a socket left behind with nothing listening refuses
     /// connects.
+    #[cfg(unix)]
     #[tokio::test]
     async fn missing_or_refused_sockets_are_dead() {
         let scratch = Scratch::new();

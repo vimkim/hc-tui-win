@@ -1,0 +1,32 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Zig 0.16.0
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test workspace libraries
+        run: cargo test --workspace --lib
+
+      - name: Build release binary
+        run: cargo build --release -p hc-tui
+
+      - name: Smoke test binary
+        run: .\target\release\hc-tui.exe --version

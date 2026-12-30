@@ -20,7 +20,6 @@ pub mod core_start;
 pub mod diag;
 pub(crate) mod file_links;
 pub mod host;
-#[cfg(unix)]
 pub mod host_out;
 pub(crate) mod hyperlinks;
 pub mod input;
@@ -33,7 +32,6 @@ pub(crate) mod install_source;
 pub mod raw_events;
 pub mod raw_frames;
 pub mod raw_input;
-#[cfg(unix)]
 pub mod reader;
 pub mod selection;
 pub mod sidebar;

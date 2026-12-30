@@ -126,7 +126,6 @@ impl App {
 
     /// Attaches the asynchronous host output completion/error channel so
     /// `App::run` wakes immediately when an in-flight frame finishes writing.
-    #[cfg(unix)]
     pub fn set_host_out_events(&mut self, rx: mpsc::Receiver<crate::host_out::HostOutEvent>) {
         self.host_out_rx = Some(rx);
     }
@@ -137,7 +136,6 @@ impl App {
         self.host_teardown = Some(sink);
     }
 
-    #[cfg(unix)]
     async fn host_out_event(
         rx: &mut Option<mpsc::Receiver<crate::host_out::HostOutEvent>>,
     ) -> Option<crate::host_out::HostOutEvent> {

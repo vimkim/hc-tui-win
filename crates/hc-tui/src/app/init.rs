@@ -295,7 +295,6 @@ impl App {
             host_appearance_explicit: false,
             host_control: Box::new(|_| Ok(())),
             host_teardown: None,
-            #[cfg(unix)]
             host_out_rx: None,
             pane_leases: KeyLeases::default(),
             next_dispatch_id: 1,

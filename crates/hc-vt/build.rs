@@ -32,7 +32,26 @@ fn main() {
         std::env::var("TARGET").unwrap(),
         std::env::var("HOST").unwrap(),
     );
-    let zig = PathBuf::from(std::env::var("ZIG").unwrap_or_else(|_| "zig".into()));
+    let windows = target.contains("windows");
+    let mut zig = PathBuf::from(std::env::var("ZIG").unwrap_or_else(|_| "zig".into()));
+    // Zig on Windows fails starting its helpers when PATH holds certain links
+    // (the folder junctions some installers make): it only needs Windows
+    // itself and its own folder.
+    let mut clean_path = None;
+    if cfg!(windows) {
+        zig = which(&zig)
+            .unwrap_or_else(|| panic!("{zig:?} not found on PATH (Zig 0.16 required; or set ZIG)"));
+        let root =
+            PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+        clean_path = Some(
+            std::env::join_paths([
+                zig.parent().unwrap().to_path_buf(),
+                root.join("System32"),
+                root,
+            ])
+            .unwrap(),
+        );
+    }
     let mut build = Command::new(&zig);
     // Baseline CPU, never this machine's: an hc-tui binary may run on hosts
     // whose CPUs lack this one's features.
@@ -45,14 +64,18 @@ fn main() {
             "-Dcpu=baseline",
         ])
         .arg(format!("-Dversion-string={version}"));
+    if let Some(path) = clean_path {
+        build.env("PATH", path);
+    }
     // Only the static library is linked. Ghostty builds the xcframework whenever
     // it finds xcodebuild, and with only the Command Line Tools installed
     // /usr/bin/xcodebuild exists but fails.
     if target.contains("apple") {
         build.arg("-Demit-xcframework=false");
     }
-    // Cross-compiling (the static musl Linux build): Zig must target it too.
-    if target != host {
+    // Cross-compiling (the static musl Linux build), or Windows (its libc must
+    // be named): Zig must build for it too.
+    if target != host || windows {
         build.arg(format!("-Dtarget={}", zig_target(&target)));
     }
     let status = build
@@ -68,17 +91,38 @@ fn main() {
     );
 
     // Keep only the static archive in the search path so the linker can't pick
-    // the shared one.
+    // the shared one. On Windows (MSVC) the static one has its own name.
     let lib = out.join("lib");
     fs::create_dir_all(&lib).unwrap();
-    fs::copy(
-        out.join("zig-out/lib").join("libghostty-vt.a"),
-        lib.join("libghostty-vt.a"),
-    )
-    .unwrap();
+    let name = if windows {
+        "ghostty-vt-static.lib"
+    } else {
+        "libghostty-vt.a"
+    };
+    let lib_dir = out.join("zig-out/lib");
+    let src_lib = lib_dir.join(name);
+    assert!(
+        src_lib.is_file(),
+        "expected static archive {} (found: {:?})",
+        src_lib.display(),
+        fs::read_dir(&lib_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok().map(|e| e.file_name()))
+            .collect::<Vec<_>>()
+    );
+    fs::copy(&src_lib, lib.join(name)).unwrap();
     fs::remove_dir_all(&patched).unwrap();
     println!("cargo:rustc-link-search=native={}", lib.display());
-    println!("cargo:rustc-link-lib=static=ghostty-vt");
+    println!(
+        "cargo:rustc-link-lib=static={}",
+        if windows {
+            "ghostty-vt-static"
+        } else {
+            "ghostty-vt"
+        }
+    );
 }
 
 fn patched_source(src: &Path, out: &Path) -> PathBuf {
@@ -112,7 +156,8 @@ fn patched_source(src: &Path, out: &Path) -> PathBuf {
 /// Apply a standard unified diff directly in Rust so builds work without `git`
 /// on `PATH` (for example inside Nix sandboxes).
 fn apply_unified_patch(root: &Path, patch: &str) {
-    let lines: Vec<&str> = patch.lines().collect();
+    let normalized_patch = patch.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized_patch.lines().collect();
     let mut i = 0;
     let mut applied_files = 0usize;
 
@@ -133,7 +178,8 @@ fn apply_unified_patch(root: &Path, patch: &str) {
 
         let file_path = root.join(rel);
         let original = fs::read_to_string(&file_path)
-            .unwrap_or_else(|e| panic!("cannot read {} for patching: {e}", file_path.display()));
+            .unwrap_or_else(|e| panic!("cannot read {} for patching: {e}", file_path.display()))
+            .replace("\r\n", "\n");
         let trailing_nl = original.ends_with('\n');
         let mut target: Vec<String> = original.lines().map(ToOwned::to_owned).collect();
         let mut delta: isize = 0;
@@ -259,4 +305,22 @@ fn zig_target(triple: &str) -> String {
         .into_iter()
         .find(|abi| triple.ends_with(abi));
     abi.map_or(format!("{arch}-{os}"), |abi| format!("{arch}-{os}-{abi}"))
+}
+
+/// A program's full path, as the shell would find it.
+#[cfg(windows)]
+fn which(program: &Path) -> Option<PathBuf> {
+    if program.components().count() > 1 {
+        return Some(program.to_path_buf());
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .flat_map(|dir| [dir.join(program), dir.join(program).with_extension("exe")])
+        .find(|p| p.is_file())
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+fn which(program: &Path) -> Option<PathBuf> {
+    Some(program.to_path_buf())
 }

@@ -111,30 +111,33 @@ async fn check(
 /// component is the release tag. `-f` makes any HTTP failure a nonzero
 /// exit; every failure mode returns `None` — the check is silent.
 async fn fetch_latest_tag() -> Option<String> {
-    let output = tokio::time::timeout(
-        FETCH_TIMEOUT,
-        tokio::process::Command::new("curl")
-            .kill_on_drop(true)
-            .args([
-                "-fsSIL",
-                "-o",
-                "/dev/null",
-                "-w",
-                "%{url_effective}",
-                "--connect-timeout",
-                "5",
-                "--max-time",
-                "5",
-                LATEST_URL,
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    #[cfg(windows)]
+    let null_sink = "NUL";
+    #[cfg(not(windows))]
+    let null_sink = "/dev/null";
+    let mut cmd = tokio::process::Command::new("curl");
+    cmd.kill_on_drop(true)
+        .args([
+            "-fsSIL",
+            "-o",
+            null_sink,
+            "-w",
+            "%{url_effective}",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "5",
+            LATEST_URL,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let output = tokio::time::timeout(FETCH_TIMEOUT, cmd.output())
+        .await
+        .ok()?
+        .ok()?;
     if !output.status.success() {
         return None;
     }

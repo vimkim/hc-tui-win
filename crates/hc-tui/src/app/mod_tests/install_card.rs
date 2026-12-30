@@ -164,7 +164,11 @@ async fn cancel_signals_the_whole_group_and_returns_to_opened() {
     press(&mut app, Key::Escape);
     assert_eq!(phase(&app), Some(Phase::Opened));
     assert!(app.install.is_none());
-    assert_eq!(record.lock().unwrap().signals, [(4242, libc::SIGTERM)]);
+    #[cfg(unix)]
+    let expected_sigterm = libc::SIGTERM;
+    #[cfg(not(unix))]
+    let expected_sigterm = 15;
+    assert_eq!(record.lock().unwrap().signals, [(4242, expected_sigterm)]);
 }
 
 #[tokio::test]
@@ -184,6 +188,7 @@ async fn retry_reruns_the_pipeline_after_a_failure() {
     assert_eq!(record.lock().unwrap().plans.len(), 2);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn the_pipeline_sets_the_three_variables_before_sh_and_runs_locally() {
     let dir = scratch("env");
@@ -427,9 +432,13 @@ async fn dropping_app_signals_running_installer_pgid_but_not_completed_install()
             Some(4242)
         );
     }
+    #[cfg(unix)]
+    let expected_sigterm = libc::SIGTERM;
+    #[cfg(not(unix))]
+    let expected_sigterm = 15;
     assert_eq!(
         record.lock().unwrap().signals,
-        [(4242, libc::SIGTERM)],
+        [(4242, expected_sigterm)],
         "dropping App while installer is running must signal its process group"
     );
 

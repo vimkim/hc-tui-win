@@ -23,6 +23,11 @@ const FRAME: Duration = Duration::from_millis(180);
 #[cfg(test)]
 pub(crate) type SignalFn = Arc<dyn Fn(i32, i32) + Send + Sync>;
 
+#[cfg(all(test, unix))]
+const TEST_SIGTERM: i32 = libc::SIGTERM;
+#[cfg(all(test, not(unix)))]
+const TEST_SIGTERM: i32 = 15;
+
 /// Owned handle for one running installer pipeline, encapsulating process
 /// group cancellation and `SIGKILL` escalation inside the supervisor.
 pub(crate) enum InstallProcess {
@@ -39,7 +44,7 @@ impl InstallProcess {
         match self {
             Self::Supervised(handle) => handle.cancel(grace),
             #[cfg(test)]
-            Self::Mock { pgid, signal } => signal(*pgid, libc::SIGTERM),
+            Self::Mock { pgid, signal } => signal(*pgid, TEST_SIGTERM),
         }
     }
 
@@ -47,14 +52,17 @@ impl InstallProcess {
         match self {
             Self::Supervised(handle) => handle.cancel_sync(),
             #[cfg(test)]
-            Self::Mock { pgid, signal } => signal(*pgid, libc::SIGTERM),
+            Self::Mock { pgid, signal } => signal(*pgid, TEST_SIGTERM),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn pgid(&self) -> Option<i32> {
         match self {
+            #[cfg(unix)]
             Self::Supervised(handle) => handle.pgid(),
+            #[cfg(not(unix))]
+            Self::Supervised(_) => None,
             Self::Mock { pgid, .. } => Some(*pgid),
         }
     }

@@ -5,6 +5,7 @@ use hc_proto::client::AttachConn;
 use hc_proto::endpoint::{Endpoint, Local};
 use hc_proto::stats::ConnStats;
 use serde_json::json;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
@@ -121,8 +122,11 @@ fn a_write_is_private_and_leaves_only_the_snapshot_behind() {
     );
     diag.write().unwrap();
     diag.write().unwrap();
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
     assert_eq!(read_json(&path)["schema"], 1);
     let names: Vec<_> = std::fs::read_dir(&dir.0)
         .unwrap()

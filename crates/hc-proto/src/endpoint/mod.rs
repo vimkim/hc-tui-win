@@ -68,13 +68,15 @@ impl Platform for Sys {
 }
 
 /// The longest Unix socket path: `sockaddr_un.sun_path` minus the NUL —
-/// 107 on Linux, 103 on macOS. Other systems have no Unix socket bound.
+/// 107 on Linux, 103 on macOS. Windows named pipes allow 256 characters.
 #[cfg(unix)]
 pub const MAX_SOCKET_PATH: usize = {
     let addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     addr.sun_path.len() - 1
 };
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub const MAX_SOCKET_PATH: usize = 256;
+#[cfg(not(any(unix, windows)))]
 pub const MAX_SOCKET_PATH: usize = usize::MAX;
 
 /// Hex digits in a holder's socket name; the longest path the holder needs.
@@ -254,13 +256,47 @@ pub fn local(env: &Env, session: &str, platform: &dyn Platform) -> Result<Local,
             .filter(|v| !v.is_empty())
             .map_or(fallback, PathBuf::from)
     };
-    let home = get(env, "HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
-    let state = xdg("XDG_STATE_HOME", home.join(".local/state"))
-        .join("herdr-core")
-        .join(session);
-    let config = xdg("XDG_CONFIG_HOME", home.join(".config"))
-        .join("herdr-core")
-        .join("config.toml");
+    #[cfg(unix)]
+    let (state, config) = {
+        let home = get(env, "HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        let state = xdg("XDG_STATE_HOME", home.join(".local/state"))
+            .join("herdr-core")
+            .join(session);
+        let config = xdg("XDG_CONFIG_HOME", home.join(".config"))
+            .join("herdr-core")
+            .join("config.toml");
+        (state, config)
+    };
+    #[cfg(windows)]
+    let (state, config) = {
+        let profile = get(env, "USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\"));
+        let local_app = get(env, "LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| profile.join(r"AppData\Local"), PathBuf::from);
+        let roaming_app = get(env, "APPDATA")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| profile.join(r"AppData\Roaming"), PathBuf::from);
+        let state = xdg("XDG_STATE_HOME", local_app)
+            .join("herdr-core")
+            .join(session);
+        let config = xdg("XDG_CONFIG_HOME", roaming_app)
+            .join("herdr-core")
+            .join("config.toml");
+        (state, config)
+    };
+    #[cfg(not(any(unix, windows)))]
+    let (state, config) = {
+        let home = get(env, "HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        let state = xdg("XDG_STATE_HOME", home.join(".local/state"))
+            .join("herdr-core")
+            .join(session);
+        let config = xdg("XDG_CONFIG_HOME", home.join(".config"))
+            .join("herdr-core")
+            .join("config.toml");
+        (state, config)
+    };
 
     let chosen = get(env, "HC_SOCKET")
         .filter(|v| !v.is_empty())
@@ -269,15 +305,32 @@ pub fn local(env: &Env, session: &str, platform: &dyn Platform) -> Result<Local,
     let (socket, holder_socket) = match chosen {
         Some(socket) => (socket.clone(), socket.with_extension("holder.sock")),
         None => {
-            let run = get(env, "XDG_RUNTIME_DIR")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| platform.run_user_dir())
-                .map_or_else(|| state.clone(), |run| run.join("herdr-core"));
-            (
-                run.join(format!("{session}.sock")),
-                run.join(format!("{session}.holder.sock")),
-            )
+            #[cfg(windows)]
+            {
+                let user: String = get(env, "USERNAME")
+                    .and_then(|u| u.to_str())
+                    .unwrap_or("user")
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .collect();
+                let pipe_dir = PathBuf::from(r"\\.\pipe\");
+                (
+                    pipe_dir.join(format!("herdr-core-{user}-{session}.sock")),
+                    pipe_dir.join(format!("herdr-core-{user}-{session}.holder.sock")),
+                )
+            }
+            #[cfg(not(windows))]
+            {
+                let run = get(env, "XDG_RUNTIME_DIR")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| platform.run_user_dir())
+                    .map_or_else(|| state.clone(), |run| run.join("herdr-core"));
+                (
+                    run.join(format!("{session}.sock")),
+                    run.join(format!("{session}.holder.sock")),
+                )
+            }
         }
     };
     // Holders listen on `<holder minus .sock>.<id>.sock`: the longest name.

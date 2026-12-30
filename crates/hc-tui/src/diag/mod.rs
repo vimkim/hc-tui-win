@@ -13,17 +13,21 @@ pub use snapshot::Sources;
 use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
+#[cfg(unix)]
 use std::thread::JoinHandle;
 use std::time::Instant;
 
 use hc_proto::endpoint::Env;
 use serde_json::Value;
+#[cfg(unix)]
 use signal_hook::consts::SIGUSR1;
+#[cfg(unix)]
 use signal_hook::iterator::{Handle, Signals};
 
 /// The variable that turns diagnostics on; its value is the snapshot path.
@@ -70,11 +74,11 @@ impl Shared {
         temp_name.push(format!(".{}.{seq}.tmp", std::process::id()));
         let temp = dir.join(temp_name);
         let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temp)?;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            opts.mode(0o600);
+            let mut file = opts.open(&temp)?;
             serde_json::to_writer(&mut file, &self.snapshot())?;
             file.write_all(b"\n")?;
             drop(file);
@@ -91,6 +95,7 @@ impl Shared {
 /// started from the environment, the SIGUSR1 writer that serves it.
 pub struct Diag {
     shared: Arc<Shared>,
+    #[cfg(unix)]
     signals: Option<(Handle, JoinHandle<()>)>,
 }
 
@@ -104,28 +109,37 @@ impl Diag {
                 started: Instant::now(),
                 seq: AtomicU64::new(0),
             }),
+            #[cfg(unix)]
             signals: None,
         }
     }
 
-    /// The session `env` asks for, with SIGUSR1 writing snapshots. `None`
+    /// The session `env` asks for, with SIGUSR1 writing snapshots on Unix.
+    /// Off Unix, the final snapshot is still written on `finish`. `None`
     /// when unset, so nothing is installed. A failed install also leaves
     /// diagnostics off rather than failing the client.
     pub fn start(env: &Env, sources: Sources) -> Option<Diag> {
-        let mut diag = Diag::new(path_from(env)?, sources);
-        let mut signals = Signals::new([SIGUSR1]).ok()?;
-        let handle = signals.handle();
-        let shared = Arc::clone(&diag.shared);
-        let thread = std::thread::Builder::new()
-            .name("hc-diag-signal".into())
-            .spawn(move || {
-                for _ in signals.forever() {
-                    let _ = shared.write();
-                }
-            })
-            .ok()?;
-        diag.signals = Some((handle, thread));
-        Some(diag)
+        #[cfg(unix)]
+        {
+            let mut diag = Diag::new(path_from(env)?, sources);
+            let mut signals = Signals::new([SIGUSR1]).ok()?;
+            let handle = signals.handle();
+            let shared = Arc::clone(&diag.shared);
+            let thread = std::thread::Builder::new()
+                .name("hc-diag-signal".into())
+                .spawn(move || {
+                    for _ in signals.forever() {
+                        let _ = shared.write();
+                    }
+                })
+                .ok()?;
+            diag.signals = Some((handle, thread));
+            Some(diag)
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Diag::new(path_from(env)?, sources))
+        }
     }
 
     /// The snapshot as JSON now.
@@ -146,6 +160,7 @@ impl Diag {
 
 impl Drop for Diag {
     fn drop(&mut self) {
+        #[cfg(unix)]
         if let Some((handle, thread)) = self.signals.take() {
             handle.close();
             let _ = thread.join();

@@ -21,8 +21,10 @@ pub(crate) enum UpdateEvent {
         releases: Option<Vec<CachedRelease>>,
     },
     /// One installer output line from the run `generation`.
+    #[cfg_attr(not(any(unix, test)), allow(dead_code))]
     Output { generation: u64, line: String },
     /// The installer finished; `code` is `None` when a signal stopped it.
+    #[cfg_attr(not(any(unix, test)), allow(dead_code))]
     Exited { generation: u64, code: Option<i32> },
     /// The `--version` check finished: `hc-tui <v>` or nothing.
     Verified {

@@ -79,10 +79,31 @@ pub fn config_dir() -> PathBuf {
 }
 
 fn platform_config_dir() -> PathBuf {
-    if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home).join(format!(".config/{}", app_dir_name()))
-    } else {
+    #[cfg(windows)]
+    {
+        let dot_config = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .map(|home| home.join(format!(".config/{}", app_dir_name())));
+        if let Some(dir) = &dot_config
+            && dir.is_dir()
+        {
+            return dir.clone();
+        }
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(appdata).join(app_dir_name());
+        }
+        if let Some(dir) = dot_config {
+            return dir;
+        }
         std::env::temp_dir().join(app_dir_name())
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            PathBuf::from(home).join(format!(".config/{}", app_dir_name()))
+        } else {
+            std::env::temp_dir().join(app_dir_name())
+        }
     }
 }
 
