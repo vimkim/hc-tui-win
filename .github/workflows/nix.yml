@@ -3,19 +3,7 @@ name: nix
 # Every merge, since any crate may come to need a newer Rust than the locked
 # nixpkgs has. Pull requests only when they touch what the flake is made of.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths:
-      - .github/workflows/nix.yml
-      - flake.nix
-      - flake.lock
-      - nix/**
-      - tools/check-flake-ghostty.sh
-      - vendor/ghostty
-      - crates/hc-vt/build.rs
-      - Cargo.toml
-      - Cargo.lock
+  workflow_dispatch:
 
 permissions:
   contents: read

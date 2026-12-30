@@ -111,6 +111,13 @@ pub fn config_path() -> PathBuf {
     if let Ok(path) = std::env::var(CONFIG_PATH_ENV_VAR) {
         return PathBuf::from(path);
     }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        let dedicated = PathBuf::from(appdata).join("hc-tui").join("config.toml");
+        if dedicated.is_file() {
+            return dedicated;
+        }
+    }
     config_dir().join("config.toml")
 }
 

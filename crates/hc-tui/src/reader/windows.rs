@@ -433,7 +433,8 @@ fn run(
                         false
                     } else if rec.EventType == KEY_EVENT as u16 {
                         let key = unsafe { rec.Event.KeyEvent };
-                        key.bKeyDown != 0 && !is_modifier_vk(key.wVirtualKeyCode)
+                        let ch = unsafe { key.uChar.UnicodeChar };
+                        key.bKeyDown != 0 && (ch != 0 || !is_modifier_vk(key.wVirtualKeyCode))
                     } else {
                         false
                     }

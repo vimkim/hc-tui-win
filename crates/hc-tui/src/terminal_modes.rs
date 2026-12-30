@@ -10,6 +10,15 @@ use std::io::{self, Write};
 const DISABLE_HOST_MOUSE_REPORTING_SEQUENCE: &[u8] =
     b"\x1b[?1006l\x1b[?1016l\x1b[?1015l\x1b[?1005l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l";
 
+/// Explicit VT sequences used on Windows so we never fall through crossterm's
+/// legacy WinAPI `SetConsoleMode(ENABLE_MOUSE_INPUT)` path.
+#[cfg(windows)]
+const ENABLE_HOST_MOUSE_CAPTURE_SEQUENCE: &[u8] =
+    b"\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1015h\x1b[?1006h";
+#[cfg(windows)]
+const DISABLE_HOST_MOUSE_CAPTURE_SEQUENCE: &[u8] =
+    b"\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+
 /// Clears all known host mouse modes — written unconditionally at
 /// setup before capture is enabled, and again on restore.
 pub(crate) fn clear_host_mouse_reporting<W: Write>(writer: &mut W) -> io::Result<()> {
@@ -19,15 +28,22 @@ pub(crate) fn clear_host_mouse_reporting<W: Write>(writer: &mut W) -> io::Result
 
 /// Source's set_mouse_capture: clear all formats before the negotiated one.
 pub(crate) fn mouse_capture_sequence(enabled: bool, pixels: bool) -> io::Result<Vec<u8>> {
+    #[cfg(not(windows))]
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
     let mut output = Vec::new();
     clear_host_mouse_reporting(&mut output)?;
     if enabled {
+        #[cfg(windows)]
+        output.extend_from_slice(ENABLE_HOST_MOUSE_CAPTURE_SEQUENCE);
+        #[cfg(not(windows))]
         crossterm::queue!(output, EnableMouseCapture)?;
         if pixels {
             output.extend_from_slice(b"\x1b[?1016h");
         }
     } else {
+        #[cfg(windows)]
+        output.extend_from_slice(DISABLE_HOST_MOUSE_CAPTURE_SEQUENCE);
+        #[cfg(not(windows))]
         crossterm::queue!(output, DisableMouseCapture)?;
     }
     Ok(output)
@@ -46,9 +62,14 @@ pub(crate) fn reassert_host_modes_sequence(
     report_all_keys: bool,
     modify_other_keys: Option<&str>,
 ) -> io::Result<Vec<u8>> {
+    #[cfg(not(windows))]
     use crossterm::event::{EnableBracketedPaste, EnableFocusChange};
+    #[cfg(not(windows))]
     use crossterm::terminal::DisableLineWrap;
     let mut output = Vec::new();
+    #[cfg(windows)]
+    output.extend_from_slice(b"\x1b[?2004h\x1b[?1004h\x1b[?7l");
+    #[cfg(not(windows))]
     crossterm::queue!(
         output,
         EnableBracketedPaste,

@@ -7,21 +7,26 @@
 
 use std::io::{self, Write};
 
+#[cfg(not(windows))]
 use crossterm::cursor::{SetCursorStyle, Show};
+#[cfg(not(windows))]
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
     EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
     PushKeyboardEnhancementFlags,
 };
+#[cfg(not(windows))]
 use crossterm::execute;
+#[cfg(not(windows))]
 use crossterm::terminal::{
-    DisableLineWrap, EnableLineWrap, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
-    enable_raw_mode,
+    DisableLineWrap, EnableLineWrap, EnterAlternateScreen, LeaveAlternateScreen,
 };
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
 /// What the event reader asks for: disambiguated keys (press/repeat/
 /// release) so kitty-reporting terminals and the prefix machine get a
 /// faithful event stream.
+#[cfg(not(windows))]
 const KEY_FLAGS: KeyboardEnhancementFlags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
     .union(KeyboardEnhancementFlags::REPORT_EVENT_TYPES)
     .union(KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS);
@@ -148,21 +153,42 @@ impl TermGuard {
             #[cfg(windows)]
             {
                 win_console = enter_win_console();
+                // Write VT sequences directly: crossterm 0.29's Windows
+                // backends ignore ANSI for mouse/Kitty keyboard capture and
+                // fall back to legacy WinAPI modes that drop VT clicks/keys.
+                out.write_all(b"\x1b[?1049h")?;
+                crate::terminal_modes::clear_host_mouse_reporting(&mut out)?;
+                if mouse_capture {
+                    out.write_all(b"\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h")?;
+                }
+                out.write_all(b"\x1b[?2004h\x1b[?1004h")?;
+                out.write_all(b"\x1b[>7u")?;
+                keyboard = true;
+                out.write_all(SCHEME_REPORT_ON.as_bytes())?;
+                let mok = host_modify_other_keys_mode();
+                if let Some(seq) = mok {
+                    out.write_all(seq.as_bytes())?;
+                }
+                out.write_all(b"\x1b[?7l")?;
+                return out.flush().map(|()| mok);
             }
-            execute!(out, EnterAlternateScreen)?;
-            crate::terminal_modes::clear_host_mouse_reporting(&mut out)?;
-            if mouse_capture {
-                execute!(out, EnableMouseCapture)?;
+            #[cfg(not(windows))]
+            {
+                execute!(out, EnterAlternateScreen)?;
+                crate::terminal_modes::clear_host_mouse_reporting(&mut out)?;
+                if mouse_capture {
+                    execute!(out, EnableMouseCapture)?;
+                }
+                execute!(out, EnableBracketedPaste, EnableFocusChange)?;
+                keyboard = execute!(out, PushKeyboardEnhancementFlags(KEY_FLAGS)).is_ok();
+                out.write_all(SCHEME_REPORT_ON.as_bytes())?;
+                let mok = host_modify_other_keys_mode();
+                if let Some(seq) = mok {
+                    out.write_all(seq.as_bytes())?;
+                }
+                execute!(out, DisableLineWrap)?;
+                out.flush().map(|()| mok)
             }
-            execute!(out, EnableBracketedPaste, EnableFocusChange)?;
-            keyboard = execute!(out, PushKeyboardEnhancementFlags(KEY_FLAGS)).is_ok();
-            out.write_all(SCHEME_REPORT_ON.as_bytes())?;
-            let mok = host_modify_other_keys_mode();
-            if let Some(seq) = mok {
-                out.write_all(seq.as_bytes())?;
-            }
-            execute!(out, DisableLineWrap)?;
-            out.flush().map(|()| mok)
         })();
         match result {
             Ok(mok) => Ok(TermGuard {
@@ -185,18 +211,33 @@ impl TermGuard {
                 let _ = disable_raw_mode();
                 let _ = out.write_all(SCHEME_REPORT_OFF.as_bytes());
                 let _ = out.write_all(MODIFY_OTHER_KEYS_OFF.as_bytes());
-                if keyboard {
-                    let _ = execute!(out, PopKeyboardEnhancementFlags);
+                #[cfg(windows)]
+                {
+                    if keyboard {
+                        let _ = out.write_all(b"\x1b[<u");
+                    }
+                    let _ = out.write_all(
+                        b"\x1b[?7h\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l",
+                    );
+                    let _ = crate::terminal_modes::clear_host_mouse_reporting(&mut out);
+                    let _ = out.write_all(b"\x1b[?1049l");
+                    let _ = out.flush();
                 }
-                let _ = execute!(
-                    out,
-                    EnableLineWrap,
-                    DisableBracketedPaste,
-                    DisableFocusChange
-                );
-                let _ = execute!(out, DisableMouseCapture);
-                let _ = crate::terminal_modes::clear_host_mouse_reporting(&mut out);
-                let _ = execute!(out, LeaveAlternateScreen);
+                #[cfg(not(windows))]
+                {
+                    if keyboard {
+                        let _ = execute!(out, PopKeyboardEnhancementFlags);
+                    }
+                    let _ = execute!(
+                        out,
+                        EnableLineWrap,
+                        DisableBracketedPaste,
+                        DisableFocusChange
+                    );
+                    let _ = execute!(out, DisableMouseCapture);
+                    let _ = crate::terminal_modes::clear_host_mouse_reporting(&mut out);
+                    let _ = execute!(out, LeaveAlternateScreen);
+                }
                 Err(e)
             }
         }
@@ -226,28 +267,50 @@ impl TermGuard {
 
     fn restore_sequences(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(128);
-        // Restore the outer cursor first: visibility and the user's
-        // own shape, whatever the inner program asked for.
-        let _ = crossterm::queue!(out, Show, SetCursorStyle::DefaultUserShape);
-        if self.modify_other_keys.is_some() {
-            out.extend_from_slice(MODIFY_OTHER_KEYS_OFF.as_bytes());
+        #[cfg(windows)]
+        {
+            out.extend_from_slice(b"\x1b[?25h\x1b[0 q");
+            if self.modify_other_keys.is_some() {
+                out.extend_from_slice(MODIFY_OTHER_KEYS_OFF.as_bytes());
+            }
+            if self.keyboard {
+                out.extend_from_slice(b"\x1b[<u");
+            }
+            out.extend_from_slice(
+                b"\x1b[?7h\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l",
+            );
+            let _ = crate::terminal_modes::clear_host_mouse_reporting(&mut out);
+            if self.scheme_reports {
+                out.extend_from_slice(SCHEME_REPORT_OFF.as_bytes());
+            }
+            out.extend_from_slice(b"\x1b[?1049l");
+            return out;
         }
-        if self.keyboard {
-            let _ = crossterm::queue!(out, PopKeyboardEnhancementFlags);
+        #[cfg(not(windows))]
+        {
+            // Restore the outer cursor first: visibility and the user's
+            // own shape, whatever the inner program asked for.
+            let _ = crossterm::queue!(out, Show, SetCursorStyle::DefaultUserShape);
+            if self.modify_other_keys.is_some() {
+                out.extend_from_slice(MODIFY_OTHER_KEYS_OFF.as_bytes());
+            }
+            if self.keyboard {
+                let _ = crossterm::queue!(out, PopKeyboardEnhancementFlags);
+            }
+            let _ = crossterm::queue!(
+                out,
+                EnableLineWrap,
+                DisableBracketedPaste,
+                DisableFocusChange,
+                DisableMouseCapture
+            );
+            let _ = crate::terminal_modes::clear_host_mouse_reporting(&mut out);
+            if self.scheme_reports {
+                out.extend_from_slice(SCHEME_REPORT_OFF.as_bytes());
+            }
+            let _ = crossterm::queue!(out, LeaveAlternateScreen);
+            out
         }
-        let _ = crossterm::queue!(
-            out,
-            EnableLineWrap,
-            DisableBracketedPaste,
-            DisableFocusChange,
-            DisableMouseCapture
-        );
-        let _ = crate::terminal_modes::clear_host_mouse_reporting(&mut out);
-        if self.scheme_reports {
-            out.extend_from_slice(SCHEME_REPORT_OFF.as_bytes());
-        }
-        let _ = crossterm::queue!(out, LeaveAlternateScreen);
-        out
     }
 }
 

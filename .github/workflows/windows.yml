@@ -30,7 +30,7 @@ jobs:
         run: cargo test -p hc-proto --lib
 
       - name: Test Windows helpers in hc-tui
-        run: cargo test -p hc-tui --lib -- creation clipdrop title_text clipboard command_env
+        run: cargo test -p hc-tui --lib -- creation clipdrop title_text dib_to_png command_env terminal_modes
 
       - name: Build release binary
         run: cargo build --release -p hc-tui

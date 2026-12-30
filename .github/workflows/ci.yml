@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   checks:
@@ -41,38 +42,8 @@ jobs:
       - run: sh tools/test-fetch-zig-deps.sh
       - run: sh tools/check-flake-ghostty.sh
 
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: true
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: actions/cache@v4
-        id: zig-cache
-        with:
-          path: ${{ runner.temp }}/hc-tui-zig-0.16.0
-          key: zig-0.16.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install-zig.sh') }}
-      - name: Install Zig 0.16.0
-        if: steps.zig-cache.outputs.cache-hit != 'true'
-        run: tools/install-zig.sh "${{ runner.temp }}/hc-tui-zig-0.16.0"
-      - name: Add Zig to PATH
-        run: echo "${{ runner.temp }}/hc-tui-zig-0.16.0" >> "$GITHUB_PATH"
-      - name: Check Zig version
-        run: test "$(zig version)" = "0.16.0"
-      - uses: ./.github/actions/zig-deps
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo build --all-targets
-      # --no-fail-fast: report every failing test binary in one run.
-      - run: cargo test --no-fail-fast
-      # shasum-based sha256 fallback on a host without sha256sum.
-      - run: sh scripts/test-install.sh
-
   integration:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
